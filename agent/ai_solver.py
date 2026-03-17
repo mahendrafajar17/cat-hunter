@@ -30,11 +30,16 @@ class AISolver:
 
     def __init__(self) -> None:
         api_key = os.getenv("ANTHROPIC_API_KEY")
+        base_url = os.getenv("ANTHROPIC_BASE_URL")
         if not api_key:
             console.log("[yellow]ANTHROPIC_API_KEY tidak ditemukan, akan pakai jawaban random sebagai fallback.[/yellow]")
             self.client = None
         else:
-            self.client = Anthropic(api_key=api_key)
+            kwargs = {"api_key": api_key}
+            if base_url:
+                kwargs["base_url"] = base_url
+                console.log(f"[dim]AI base URL: {base_url}[/dim]")
+            self.client = Anthropic(**kwargs)
 
     def solve_question(self, question_text: str, options: dict) -> str:
         """

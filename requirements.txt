@@ -1,4 +1,7 @@
 playwright>=1.40.0
+playwright-stealth>=1.0.6
 anthropic>=0.20.0
 python-dotenv>=1.0.0
 rich>=13.0.0
+undetected-chromedriver>=3.5.0
+selenium>=4.0.0

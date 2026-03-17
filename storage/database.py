@@ -80,7 +80,10 @@ class Database:
                 total_questions INTEGER NOT NULL DEFAULT 0,
                 correct_count   INTEGER NOT NULL DEFAULT 0,
                 score           REAL    NOT NULL DEFAULT 0.0,
-                raw_score       REAL    NOT NULL DEFAULT 0.0
+                raw_score       REAL    NOT NULL DEFAULT 0.0,
+                score_twk       REAL    NOT NULL DEFAULT 0.0,
+                score_tiu       REAL    NOT NULL DEFAULT 0.0,
+                score_tkp       REAL    NOT NULL DEFAULT 0.0
             );
 
             CREATE TABLE IF NOT EXISTS questions (
@@ -106,6 +109,17 @@ class Database:
             """
         )
         conn.commit()
+
+        # Migrasi: tambah kolom baru jika belum ada
+        existing = {r[1] for r in conn.execute("PRAGMA table_info(test_sessions)").fetchall()}
+        for col, typedef in [
+            ("score_twk", "REAL NOT NULL DEFAULT 0.0"),
+            ("score_tiu", "REAL NOT NULL DEFAULT 0.0"),
+            ("score_tkp", "REAL NOT NULL DEFAULT 0.0"),
+        ]:
+            if col not in existing:
+                conn.execute(f"ALTER TABLE test_sessions ADD COLUMN {col} {typedef}")
+        conn.commit()
         console.log("[green]Database tables ready.[/green]")
 
     # ------------------------------------------------------------------
@@ -123,8 +137,9 @@ class Database:
             cur = conn.execute(
                 """
                 INSERT INTO test_sessions
-                    (started_at, finished_at, total_questions, correct_count, score, raw_score)
-                VALUES (?, ?, ?, ?, ?, ?)
+                    (started_at, finished_at, total_questions, correct_count,
+                     score, raw_score, score_twk, score_tiu, score_tkp)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     _dt_str(session.started_at),
@@ -133,6 +148,9 @@ class Database:
                     session.correct_count,
                     session.score,
                     session.raw_score,
+                    session.score_twk,
+                    session.score_tiu,
+                    session.score_tkp,
                 ),
             )
             conn.commit()
@@ -146,7 +164,10 @@ class Database:
                     total_questions = ?,
                     correct_count   = ?,
                     score           = ?,
-                    raw_score       = ?
+                    raw_score       = ?,
+                    score_twk       = ?,
+                    score_tiu       = ?,
+                    score_tkp       = ?
                 WHERE id = ?
                 """,
                 (
@@ -155,6 +176,9 @@ class Database:
                     session.correct_count,
                     session.score,
                     session.raw_score,
+                    session.score_twk,
+                    session.score_tiu,
+                    session.score_tkp,
                     session.id,
                 ),
             )

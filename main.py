@@ -10,12 +10,9 @@ Usage:
   python main.py list           # List semua sesi tes
 """
 
-import asyncio
 import sys
 import os
-from pathlib import Path
 
-# Load .env before anything else
 from dotenv import load_dotenv
 load_dotenv()
 
@@ -24,8 +21,9 @@ from rich.table import Table
 from rich import box
 
 from storage.database import Database
-from agent.browser import BrowserManager
-from agent.cat_agent import CATAgent
+from agent.selenium_agent import SeleniumAgent
+from agent.http_agent import HTTPAgent
+from agent.cookie_reader import get_cat_cookie
 from export.exporter import Exporter
 
 console = Console()
@@ -36,29 +34,44 @@ def print_help() -> None:
 [bold]BKN CAT Agent[/bold] - Otomasi Simulasi Ujian CPNS
 
 [bold cyan]Perintah:[/bold cyan]
-  [green]run[/green]              Login dan kerjakan simulasi tes secara otomatis
-  [green]export[/green]           Export soal ke JSON (default)
-  [green]export --csv[/green]     Export soal ke CSV
-  [green]stats[/green]            Tampilkan statistik semua sesi
-  [green]list[/green]             List semua sesi tes
-  [green]help[/green]             Tampilkan bantuan ini
+  [green]run[/green]                  Login otomatis + kerjakan 1 sesi simulasi
+  [green]run --repeat 5[/green]       Jalankan 5 sesi berturut-turut
+  [green]run --cookie-only[/green]    Pakai cookie dari Chrome/env (tanpa buka browser)
+  [green]export[/green]               Export soal ke JSON (default)
+  [green]export --csv[/green]         Export soal ke CSV
+  [green]stats[/green]                Tampilkan statistik semua sesi
+  [green]list[/green]                 List semua sesi tes
 
 [bold cyan]Setup:[/bold cyan]
   1. Copy .env.example ke .env
-  2. Isi BKN_USERNAME, BKN_PASSWORD, ANTHROPIC_API_KEY
-  3. Jalankan: pip install -r requirements.txt
-  4. Jalankan: playwright install chromium
-  5. Jalankan: python main.py run
+  2. Isi ANTHROPIC_API_KEY, BKN_USERNAME, BKN_PASSWORD
+  3. (Opsional) Isi BKN_SESSION_COOKIE jika pakai --cookie-only
 """)
 
 
-async def cmd_run() -> None:
+def cmd_run(repeat: int = 1, cookie_only: bool = False) -> None:
     db = Database()
     db.create_tables()
 
-    async with BrowserManager() as browser:
-        agent = CATAgent(browser=browser, db=db)
-        await agent.run()
+    if cookie_only:
+        # Mode cookie-only: baca cookie dari Chrome / .env, jalankan HTTP agent langsung
+        cookie = get_cat_cookie()
+        if not cookie:
+            cookie = os.getenv("BKN_SESSION_COOKIE", "").strip()
+        if not cookie:
+            console.print("[bold red]Session tidak ditemukan![/bold red]")
+            console.print("[dim]Isi BKN_SESSION_COOKIE di .env atau login dulu di Chrome.[/dim]")
+            db.close()
+            return
+        for i in range(1, repeat + 1):
+            if repeat > 1:
+                console.rule(f"[bold blue]Run #{i}/{repeat}[/bold blue]")
+            agent = HTTPAgent(db=db, session_cookie=cookie)
+            agent.run()
+    else:
+        # Mode penuh: Selenium auto-login → cookie → HTTP agent
+        agent = SeleniumAgent(db=db)
+        agent.run(repeat=repeat, delay_between=10)
 
     db.close()
 
@@ -121,22 +134,33 @@ def cmd_list() -> None:
     table = Table(title="Sesi Tes", box=box.ROUNDED)
     table.add_column("ID", justify="right", style="dim")
     table.add_column("Mulai", style="cyan")
-    table.add_column("Selesai")
-    table.add_column("Total Soal", justify="right")
-    table.add_column("AI Benar", justify="right", style="green")
+    table.add_column("Soal", justify="right")
     table.add_column("Skor", justify="right", style="yellow")
+    table.add_column("TWK", justify="right")
+    table.add_column("TIU", justify="right")
+    table.add_column("TKP", justify="right")
 
     for s in sessions:
         table.add_row(
             str(s["id"]),
             str(s["started_at"])[:19],
-            str(s["finished_at"] or "-")[:19],
             str(s["total_questions"]),
-            str(s["correct_count"]),
             f"{s['score']}",
+            f"{s.get('score_twk', 0.0)}",
+            f"{s.get('score_tiu', 0.0)}",
+            f"{s.get('score_tkp', 0.0)}",
         )
     console.print(table)
     db.close()
+
+
+def _parse_repeat(args: list) -> int:
+    """Ambil nilai --repeat N dari args, default 1."""
+    try:
+        idx = args.index("--repeat")
+        return int(args[idx + 1])
+    except (ValueError, IndexError):
+        return 1
 
 
 def main() -> None:
@@ -144,7 +168,9 @@ def main() -> None:
     cmd = args[0] if args else "help"
 
     if cmd == "run":
-        asyncio.run(cmd_run())
+        repeat = _parse_repeat(args)
+        cookie_only = "--cookie-only" in args
+        cmd_run(repeat=repeat, cookie_only=cookie_only)
     elif cmd == "export":
         use_csv = "--csv" in args
         cmd_export(use_csv)

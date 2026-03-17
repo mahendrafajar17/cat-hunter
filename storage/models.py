@@ -83,6 +83,9 @@ class TestSession:
     correct_count: int = 0
     score: float = 0.0
     raw_score: float = 0.0
+    score_twk: float = 0.0
+    score_tiu: float = 0.0
+    score_tkp: float = 0.0
     id: Optional[int] = None
 
     def compute_accuracy(self) -> float:
