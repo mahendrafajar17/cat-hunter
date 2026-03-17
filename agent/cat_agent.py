@@ -11,8 +11,8 @@ from storage.database import Database
 
 console = Console()
 
-CAT_URL = "https://cat.bkn.go.id"
-LOGIN_URL = f"{CAT_URL}/sso-web/login"
+CAT_URL = "https://cat.bkn.go.id/simulasi"
+LOGIN_URL = CAT_URL
 
 
 class CATAgent:
@@ -37,43 +37,21 @@ class CATAgent:
     # ------------------------------------------------------------------
 
     async def login(self) -> bool:
-        username = os.getenv("BKN_USERNAME", "")
-        password = os.getenv("BKN_PASSWORD", "")
-        if not username or not password:
-            console.print("[bold red]ERROR:[/bold red] BKN_USERNAME / BKN_PASSWORD belum diset di .env")
-            return False
-
+        """Verifikasi bahwa user sudah login di Chrome yang terkoneksi."""
         page = await self.browser.get_page()
-        console.log(f"[blue]Navigasi ke[/blue] {CAT_URL}")
-        await page.goto(CAT_URL, wait_until="networkidle", timeout=30_000)
-        await asyncio.sleep(1)
 
-        # Detect login form
-        try:
-            await page.wait_for_selector("input[type='text'], input[type='email'], input[name='username']", timeout=10_000)
-        except PlaywrightTimeout:
-            console.log("[yellow]Form login tidak ditemukan, coba klik link login...[/yellow]")
-            await self._click_login_link(page)
+        # Jika belum di halaman CAT, navigasi ke sana
+        if "cat.bkn.go.id" not in page.url:
+            console.log(f"[blue]Navigasi ke[/blue] {CAT_URL}")
+            await page.goto(CAT_URL, wait_until="networkidle", timeout=30_000)
+            await asyncio.sleep(1)
 
-        # Fill credentials
-        await self._fill_credentials(page, username, password)
-
-        # CAPTCHA check
-        if await self._has_captcha(page):
-            await self.browser.wait_for_user("Selesaikan CAPTCHA di browser, lalu tekan Enter di terminal ini.")
-
-        # Submit
-        await self._submit_login(page)
-        await page.wait_for_load_state("networkidle", timeout=15_000)
-        await asyncio.sleep(2)
-
-        # Verify
         if await self._is_logged_in(page):
-            console.log("[green]Login berhasil![/green]")
+            console.log("[green]Sudah login! Melanjutkan...[/green]")
             return True
 
-        await self.browser.screenshot("login_failed")
-        console.print("[bold red]Login gagal. Cek screenshot di folder screenshots/.[/bold red]")
+        console.print("[bold red]Belum login![/bold red] Silakan login dulu di Chrome lalu jalankan ulang.")
+        await self.browser.screenshot("not_logged_in")
         return False
 
     async def _click_login_link(self, page: Page) -> None:
@@ -87,23 +65,51 @@ class CATAgent:
                 continue
 
     async def _fill_credentials(self, page: Page, username: str, password: str) -> None:
-        # Username field
-        for sel in ["input[name='username']", "input[type='email']", "input[type='text']"]:
-            try:
-                await page.fill(sel, username, timeout=3_000)
-                console.log(f"[dim]Username diisi via selector: {sel}[/dim]")
-                break
-            except Exception:
-                continue
+        # Email field (cat.bkn.go.id/simulasi uses name='email')
+        await page.fill("input[name='email']", username, timeout=5_000)
+        console.log("[dim]Email diisi.[/dim]")
 
-        # Password field
-        for sel in ["input[name='password']", "input[type='password']"]:
-            try:
-                await page.fill(sel, password, timeout=3_000)
-                console.log("[dim]Password diisi.[/dim]")
-                break
-            except Exception:
-                continue
+        # Password field (cat.bkn.go.id/simulasi uses name='pass')
+        await page.fill("input[name='pass']", password, timeout=5_000)
+        console.log("[dim]Password diisi.[/dim]")
+
+    async def _solve_captcha_click(self, page: Page) -> bool:
+        """
+        Coba klik checkbox reCAPTCHA secara otomatis.
+        Berhasil jika Google tidak trigger image challenge (simple request).
+        Returns True jika berhasil, False jika perlu manual.
+        """
+        try:
+            # Tunggu iframe reCAPTCHA muncul
+            await page.wait_for_selector("iframe[src*='recaptcha']", timeout=5_000)
+            frame = page.frame_locator("iframe[src*='recaptcha/api2/anchor']")
+
+            # Klik checkbox "I'm not a robot"
+            checkbox = frame.locator("#recaptcha-anchor")
+            await checkbox.wait_for(timeout=5_000)
+            await checkbox.click()
+            console.log("[cyan]reCAPTCHA checkbox diklik...[/cyan]")
+
+            # Tunggu sebentar dan cek apakah sudah centang (tidak trigger image challenge)
+            await asyncio.sleep(3)
+
+            # Cek apakah checkbox sudah checked (aria-checked='true')
+            checked = await checkbox.get_attribute("aria-checked")
+            if checked == "true":
+                console.log("[green]reCAPTCHA berhasil diklik otomatis![/green]")
+                return True
+
+            # Cek apakah image challenge muncul
+            challenge_frame = page.frame_locator("iframe[src*='recaptcha/api2/bframe']")
+            challenge = await page.query_selector("iframe[src*='recaptcha/api2/bframe']")
+            if challenge:
+                console.log("[yellow]Image challenge muncul, perlu solve manual.[/yellow]")
+                return False
+
+            return True
+        except Exception as e:
+            console.log(f"[yellow]Auto-click CAPTCHA gagal: {e}[/yellow]")
+            return False
 
     async def _has_captcha(self, page: Page) -> bool:
         captcha_indicators = [
@@ -124,31 +130,29 @@ class CATAgent:
         return False
 
     async def _submit_login(self, page: Page) -> None:
-        for sel in [
-            "button[type='submit']",
-            "input[type='submit']",
-            "button:has-text('Login')",
-            "button:has-text('Masuk')",
-            "button:has-text('Sign In')",
-        ]:
-            try:
-                await page.click(sel, timeout=3_000)
-                console.log(f"[dim]Submit via: {sel}[/dim]")
-                return
-            except Exception:
-                continue
-        # Fallback: press Enter on password field
-        await page.keyboard.press("Enter")
+        # cat.bkn.go.id/simulasi uses button text 'LOGIN'
+        await page.click("button:has-text('LOGIN')", timeout=5_000)
+        console.log("[dim]Submit login.[/dim]")
 
     async def _is_logged_in(self, page: Page) -> bool:
+        # Masih di halaman login = belum login
+        try:
+            still_on_login = await page.query_selector("input[name='email'], input[name='pass']")
+            if still_on_login:
+                return False
+        except Exception:
+            pass
+
+        # Cek indikator sudah login
         logged_in_indicators = [
-            "[class*='dashboard']",
-            "[class*='home']",
+            "a:has-text('Logout')",
+            "button:has-text('Logout')",
+            "a:has-text('Keluar')",
+            ".navbar-nav",
+            "[class*='profile']",
+            "[class*='user']",
             "text=Selamat Datang",
             "text=Dashboard",
-            "text=Logout",
-            "text=Keluar",
-            "a:has-text('Logout')",
         ]
         for sel in logged_in_indicators:
             try:
@@ -157,8 +161,7 @@ class CATAgent:
                     return True
             except Exception:
                 continue
-        # Check URL changed away from login
-        return "login" not in page.url.lower()
+        return False
 
     # ------------------------------------------------------------------
     # Navigate to tryout/simulasi
