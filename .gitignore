@@ -1,0 +1,10 @@
+.env
+data/*.db
+data/*.json
+data/*.csv
+screenshots/
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
